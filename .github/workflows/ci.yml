@@ -56,3 +56,14 @@ jobs:
           node-version: 20
       - run: node --check bin/cli.js scripts/postinstall.js
         working-directory: npm
+
+  linecheck:
+    name: linecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install linecheck
+        run: cargo install linecheck --version 1.2.2 --locked
+      - name: Run linecheck
+        run: linecheck .
