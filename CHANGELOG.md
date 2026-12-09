@@ -10,3 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial CHANGELOG file.
 - `linecheck.yml` and a `linecheck` CI job (pinned v1.2.2 release binary) that enforce per-file line-count limits (warn 200 / error 400).
+
+### Security
+- Update serde_json to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
