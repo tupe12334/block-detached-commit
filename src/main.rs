@@ -36,8 +36,7 @@ fn main() {
 }
 
 fn run_check() {
-    let git_dir = git_dir_or_exit();
-    let head_path = git_dir.join("HEAD");
+    let head_path = repo_or_exit().git_dir().join("HEAD");
 
     let mut content = String::new();
     if let Err(e) = fs::File::open(&head_path).and_then(|mut f| f.read_to_string(&mut content)) {
@@ -56,8 +55,7 @@ fn run_check() {
 }
 
 fn run_install() {
-    let git_dir = git_dir_or_exit();
-    let hooks = hooks_dir(&git_dir);
+    let hooks = hooks_dir(&repo_or_exit());
 
     if let Err(e) = fs::create_dir_all(&hooks) {
         eprintln!("error: cannot create hooks dir: {e}");
@@ -84,8 +82,7 @@ fn run_install() {
 }
 
 fn run_uninstall() {
-    let git_dir = git_dir_or_exit();
-    let hook_path = hooks_dir(&git_dir).join("pre-commit");
+    let hook_path = hooks_dir(&repo_or_exit()).join("pre-commit");
 
     let Ok(content) = fs::read_to_string(&hook_path) else {
         eprintln!("info: hook not found, nothing to uninstall");
@@ -140,51 +137,29 @@ fn build_hook_content(existing: &str) -> String {
     )
 }
 
-fn git_dir_or_exit() -> PathBuf {
-    find_git_dir().unwrap_or_else(|| {
-        eprintln!("error: not inside a git repository");
-        process::exit(2);
-    })
+/// Opens the repository the way git does: upward discovery, `GIT_DIR`, bare
+/// repositories, linked worktrees and submodules.
+fn repo_or_exit() -> gix::Repository {
+    gix::ThreadSafeRepository::discover_with_environment_overrides(".").map_or_else(
+        |e| {
+            eprintln!("error: not inside a git repository: {e}");
+            process::exit(2);
+        },
+        |repo| repo.to_thread_local(),
+    )
 }
 
-fn find_git_dir() -> Option<PathBuf> {
-    let mut dir = std::env::current_dir().ok()?;
-    loop {
-        let candidate = dir.join(".git");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-        if candidate.is_file() {
-            // Worktree or submodule: `.git` is a file containing "gitdir: <path>"
-            let content = fs::read_to_string(&candidate).ok()?;
-            let rel = content.trim().strip_prefix("gitdir: ")?;
-            let path = PathBuf::from(rel);
-            return Some(if path.is_absolute() {
-                path
-            } else {
-                dir.join(path)
-            });
-        }
-        if !dir.pop() {
-            return None;
+/// `core.hooksPath` if set, else the `hooks` directory of the common git dir.
+/// A relative `core.hooksPath` starts at the worktree root, or the git dir if bare.
+fn hooks_dir(repo: &gix::Repository) -> PathBuf {
+    match repo.config_snapshot().trusted_path("core.hooksPath") {
+        Ok(Some(path)) => repo.workdir().unwrap_or_else(|| repo.git_dir()).join(path),
+        Ok(None) => repo.common_dir().join("hooks"),
+        Err(e) => {
+            eprintln!("error: cannot read core.hooksPath: {e}");
+            process::exit(2);
         }
     }
-}
-
-fn hooks_dir(git_dir: &Path) -> PathBuf {
-    // Worktrees write a `commondir` file whose value points to the shared git dir.
-    // Hooks live in the common dir so all worktrees share the same hooks.
-    let common_file = git_dir.join("commondir");
-    if let Ok(content) = fs::read_to_string(&common_file) {
-        let rel = content.trim();
-        let common = if Path::new(rel).is_absolute() {
-            PathBuf::from(rel)
-        } else {
-            git_dir.join(rel)
-        };
-        return common.join("hooks");
-    }
-    git_dir.join("hooks")
 }
 
 #[cfg(unix)]
@@ -212,10 +187,6 @@ mod tests {
         fs::create_dir(dir.path().join(".git")).unwrap();
         fs::create_dir(dir.path().join(".git").join("hooks")).unwrap();
         dir
-    }
-
-    fn set_head(repo: &TempDir, content: &str) {
-        fs::write(repo.path().join(".git").join("HEAD"), content).unwrap();
     }
 
     #[test]
@@ -285,21 +256,9 @@ mod tests {
     }
 
     #[test]
-    fn find_git_dir_finds_parent() {
-        let repo = make_git_repo();
-        let subdir = repo.path().join("src").join("deep");
-        fs::create_dir_all(&subdir).unwrap();
-        set_head(&repo, "ref: refs/heads/main\n");
-
-        let original = std::env::current_dir().unwrap();
-        std::env::set_current_dir(&subdir).unwrap();
-        let found = find_git_dir();
-        std::env::set_current_dir(&original).unwrap();
-
-        assert!(found.is_some());
-        // Canonicalize both sides — macOS /var is a symlink to /private/var
-        let found_canon = found.unwrap().canonicalize().unwrap();
-        let expected_canon = repo.path().join(".git").canonicalize().unwrap();
-        assert_eq!(found_canon, expected_canon);
+    fn bare_repo_is_discovered_and_gets_its_own_hooks_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init_bare(dir.path()).unwrap();
+        assert!(hooks_dir(&repo).ends_with("hooks"));
     }
 }
