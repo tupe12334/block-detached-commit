@@ -207,3 +207,6 @@ arithmetic_side_effects = "deny"
 # makes the intent behind every silence explicit and reviewable, and prevents
 # "mystery allows" from accumulating over time.
 allow_attributes_without_reason = "warn"
+
+[dependencies]
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
